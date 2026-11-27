@@ -22,16 +22,25 @@ export function loadCarMeta(id: string): Promise<CarModelMeta | null> {
 }
 
 function loadCarModel(id: string, lod: number): Promise<THREE.Group | null> {
+  const miniTool = import.meta.env.MODE === 'xhs';
   const key = `${id}:${lod}`;
   let p = gltfCache.get(key);
   if (!p) {
-    const file = `${id}${lod > 0 ? '_lod1' : ''}.glb`;
-    const tryLoad = (name: string) =>
-      new Promise<THREE.Group | null>((resolve) => {
-        loader.load(`${import.meta.env.BASE_URL}assets/cars/${name}`, (g) => resolve(g.scene), undefined, () => resolve(null));
+    const file = `${id}${miniTool || lod > 0 ? '_lod1' : ''}.${miniTool ? 'json' : 'glb'}`;
+    const tryLoad = async (name: string): Promise<THREE.Group | null> => {
+      const url = `${import.meta.env.BASE_URL}assets/cars/${name}`;
+      if (miniTool) {
+        const response = await fetch(url);
+        if (!response.ok) return null;
+        const gltf = await loader.parseAsync(await response.text(), `${import.meta.env.BASE_URL}assets/cars/`);
+        return gltf.scene;
+      }
+      return new Promise<THREE.Group | null>((resolve) => {
+        loader.load(url, (g) => resolve(g.scene), undefined, () => resolve(null));
       });
+    };
     // a missing LOD falls back to the full model; a missing model falls back to the placeholder
-    p = tryLoad(file).then((m) => m ?? (lod > 0 ? tryLoad(`${id}.glb`) : null));
+    p = tryLoad(file).catch(() => null).then((m) => m ?? (!miniTool && lod > 0 ? tryLoad(`${id}.glb`) : null));
     gltfCache.set(key, p);
   }
   return p;

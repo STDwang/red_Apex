@@ -32,7 +32,10 @@ interface Part {
 }
 
 async function loadParts(file: string): Promise<Part[]> {
-  const g = await gltf.loadAsync(ENV() + file);
+  const url = ENV() + file;
+  const g = import.meta.env.MODE === 'xhs'
+    ? await gltf.parseAsync(await (await fetch(url)).text(), ENV())
+    : await gltf.loadAsync(url);
   const parts: Part[] = [];
   g.scene.updateMatrixWorld(true);
   g.scene.traverse((o) => {

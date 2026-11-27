@@ -8,6 +8,8 @@
 npm install
 npm run dev        # 开发模式：http://localhost:5199/
 npm run build      # 生成静态站点到 dist/
+npm run build:minitool # 生成独立小红书版到 minitool/dist/
+npm run build:xhs      # build:minitool 的兼容别名
 npm run preview    # 本地预览 dist/：http://localhost:4173/
 ```
 
@@ -36,7 +38,11 @@ npm run preview    # 本地预览 dist/：http://localhost:4173/
 
 `?race=1` 跳过菜单直接开赛，可叠加 `w=sunset|day|storm|night`、`car=aurion|valken|zephyr`、`laps`、`ai`、`diff=0|1|2`、`q=low|medium|high|ultra`、`bot=1`（AI 代驾）、`hud=0`（隐藏界面）。
 
-小红书测品入口使用 `?xhs=1`：跳过标题和菜单直接进入一圈短赛（3 台简单 AI、落日天气、低画质），并为宿主顶部 76px / 底部 34px 控件预留空间。可用 `laps`、`ai`、`diff`、`w`、`q` 覆盖预设，例如 `?xhs=1&laps=2&q=medium`。保持静态 WebGL 构建，不使用 WASM；竖屏设备会提示横屏游玩。
+小红书版本由 `minitool/` 独立构建入口管理，共用赛车模拟、渲染和音频核心；打开即进入快速开赛（1 圈、3 台简单 AI、落日天气、低画质），为宿主顶部 76px / 底部 34px 控件预留空间。为符合小红书上传格式限制，发布构建将所需 GLB 模型转换为自包含 JSON glTF，保留赛车和赛道场景；界面使用系统字体。构建脚本会移除不支持文件并校验剩余扩展名。`?xhs=1` 仍可用于标准 H5 版预览快速开赛流程。保持静态 WebGL 构建，不使用 WASM；竖屏设备会提示横屏游玩。微信小游戏暂不纳入此构建，待小红书流量验证后再单独评估运行时迁移与广告接入。
+
+小红书发布 ZIP：`minitool/apex-velocity-xhs.zip`（当前 9.39 MB）；重新出包前先运行 `npm run build:minitool`。
+
+小红书发布资料：名称「极速之巅」（4/14 字）；简介「漂移集气，氮气冲线」（9/14 字）；图标 [xhs-icon.png](./minitool/materials/xhs-icon.png)（512×512 PNG）；封面 [xhs-cover.png](./minitool/materials/xhs-cover.png)（900×1200 PNG，3:4）。
 
 ## 目录
 
@@ -44,6 +50,7 @@ npm run preview    # 本地预览 dist/：http://localhost:4173/
 - `src/render/` 渲染引擎、天空与天气、赛道世界、场景、车辆外观、特效
 - `src/audio/` 程序化音频（引擎合成、音效、音乐）
 - `src/ui/` 菜单与 HUD
+- `minitool/` 小红书版独立入口、构建配置和发布产物
 - `tools/` 资产生成脚本（Blender / Python）与自动化测试脚本
 - `public/assets/` 模型、贴图、天空
 

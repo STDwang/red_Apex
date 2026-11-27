@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:minitool": "tsc --noEmit && vite build --config minitool/vite.config.ts --mode xhs && node minitool/prune-build.mjs",
+    "build:xhs": "npm run build:minitool",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "simtest": "tsx tools/sim/simtest.ts"

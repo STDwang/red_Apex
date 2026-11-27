@@ -13,13 +13,14 @@ import { CAR_SPECS } from './sim/car_specs';
 import { UI } from './ui/ui';
 
 const params = new URLSearchParams(location.search);
-const xhsLaunch = params.get('xhs') === '1';
+const xhsLaunch = params.get('xhs') === '1' || import.meta.env.MODE === 'xhs';
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const uiRoot = document.getElementById('ui') as HTMLDivElement;
 if (xhsLaunch) uiRoot.classList.add('xhs-mode');
 
 /** Display font: Barlow Condensed (c) The Barlow Project Authors, SIL Open Font License 1.1 — see public/assets/fonts/OFL-BarlowCondensed.txt */
 function installFonts(): void {
+  if (import.meta.env.MODE === 'xhs') return;
   const base = `${import.meta.env.BASE_URL}assets/fonts/`;
   const face = (file: string, weight: number, style: string) =>
     `@font-face{font-family:'Barlow Condensed';src:url('${base}${file}') format('truetype');font-weight:${weight};font-style:${style};font-display:swap;}`;

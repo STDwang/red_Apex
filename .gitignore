@@ -2,6 +2,8 @@ node_modules
 dist
 .DS_Store
 *.blend1
+/minitool/dist/
 tools/**/_work
 tools/**/__pycache__
 .cache
+*.zip
