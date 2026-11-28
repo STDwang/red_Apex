@@ -7,6 +7,7 @@ import { fbm2, mod, Rng, smoothstep } from '../sim/math';
 import type { Track, ZoneDef } from '../sim/track';
 import type { Engine } from './engine';
 import { inject, loadTextureAsync, patchMaterial, ShaderHook, U } from './shared';
+import { parseXhsGltf } from './xhs_model';
 import type { World } from './world';
 
 const ENV = () => `${import.meta.env.BASE_URL}assets/env/`;
@@ -33,12 +34,18 @@ interface Part {
 
 async function loadParts(file: string): Promise<Part[]> {
   const url = ENV() + file;
-  const g = import.meta.env.MODE === 'xhs'
-    ? await gltf.parseAsync(await (await fetch(url)).text(), ENV())
-    : await gltf.loadAsync(url);
+  let scene: THREE.Group;
+  try {
+    scene = import.meta.env.MODE === 'xhs'
+      ? (await parseXhsGltf(gltf, await fetch(url), ENV())).scene
+      : (await gltf.loadAsync(url)).scene;
+  } catch {
+    // one missing model must not abort the whole race — skip this scenery piece
+    return [];
+  }
   const parts: Part[] = [];
-  g.scene.updateMatrixWorld(true);
-  g.scene.traverse((o) => {
+  scene.updateMatrixWorld(true);
+  scene.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
     const geo = m.geometry.clone();

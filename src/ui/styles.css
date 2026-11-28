@@ -373,6 +373,8 @@ kbd { display: inline-grid; place-items: center; min-width: 1.75em; height: 1.75
 .rotate svg { width: 7em; height: 7em; margin-bottom: 1.6em; animation: rot 2.2s var(--ease) infinite; }
 @keyframes rot { 0%, 20% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
 @media (orientation: portrait) and (pointer: coarse) { .rotate { display: grid; } }
+/* xhs mini-tool runs in a host-provided landscape viewport: never prompt to rotate */
+#ui.xhs-mode .rotate { display: none !important; }
 
 /* touch layout: compact HUD */
 #ui.is-touch .cluster { right: auto; left: 50%; bottom: calc(0.4em + var(--safe-b)); width: 15em; height: 15em; margin-left: -7.5em; }
@@ -450,3 +452,69 @@ kbd { display: inline-grid; place-items: center; min-width: 1.75em; height: 1.75
 #ui.xhs-mode .t-drift { bottom: calc(34px + var(--safe-b)); }
 #ui.xhs-mode .bc { top: calc(76px + var(--safe-t)); }
 #ui.xhs-mode .results { max-height: calc(100% - 110px); }
+
+/* ------------------------------------------------------------------ xhs landscape
+   Real horizontal rendering: the host owns 76px at the top and 34px at the
+   bottom. Keep every HUD cluster inside that band and out of the car. */
+#ui.xhs-mode.is-touch .cluster {
+  left: calc(2.6em + var(--safe-l)); right: auto;
+  bottom: calc(16em + var(--safe-b)); margin-left: 0;
+  width: 8em; height: 8em;
+}
+#ui.xhs-mode.is-touch .cluster .spd { font-size: 2.4em; }
+#ui.xhs-mode.is-touch .cluster .gear { font-size: 1.1em; }
+#ui.xhs-mode.is-touch .cluster .unit { font-size: 0.6em; }
+
+/* small system buttons sit in the empty band between the timer and the minimap,
+   clear of the leaderboard on the left and the start lights in the centre */
+/* 与宿主胶囊（截图参考图 3）上沿齐平：不要再加 safe-t，否则整排会低一截 */
+#ui.xhs-mode.is-touch .t-pause { right: auto; left: calc(64em + var(--safe-l)); top: 12px; }
+#ui.xhs-mode.is-touch .t-reset { right: auto; left: calc(68.6em + var(--safe-l)); top: 12px; }
+#ui.xhs-mode.is-touch .t-cam   { right: auto; left: calc(73.2em + var(--safe-l)); top: 12px; }
+
+/* stack the centre_column items vertically so nothing overlaps the timer */
+#ui.xhs-mode .lights { top: calc(76px + 7em); }
+#ui.xhs-mode .go { top: calc(76px + 7.5em); font-size: 6em; }
+#ui.xhs-mode .bc { top: calc(76px + 13em); }
+#ui.xhs-mode .toasts { top: calc(76px + 18em); }
+#ui.xhs-mode .wrong { top: calc(76px + 21em); }
+
+/* minimap sits in the empty top-right corner; pull it up clear of the car horizon */
+#ui.xhs-mode .map { top: 12px; width: 11em; height: 8.8em; }
+
+/* the rotated host chrome (capsule + status bar) occupies the left ~110px of the
+   landscape surface — shift the position block / leaderboard out of that column,
+   and stack them without self-overlap. */
+#ui.xhs-mode .hud .tl { left: calc(14em + var(--safe-l)); }
+/* 排行榜与三按钮、小地图同一水平线上沿，均对齐宿主胶囊高度 */
+#ui.xhs-mode .tower { left: calc(14em + var(--safe-l)); top: 12px; }
+
+/* keep the hint bar clear of the steering pad, and nitro clear of the brake button */
+#ui.xhs-mode.is-touch .t-steer { left: calc(11em + var(--safe-l)); width: 18em; }
+#ui.xhs-mode.is-touch .t-nitro { bottom: calc(14.6em + var(--safe-b)); }
+
+/* keep a compact touch hint bar in xhs mode (global is-touch rule hides it elsewhere) */
+/* hint bar occupies the gap between the steering pad and the brake/drift cluster */
+#ui.xhs-mode.is-touch .keys {
+  display: flex;
+  left: calc(34em + var(--safe-l)); right: calc(29em + var(--safe-r));
+  bottom: calc(34px + var(--safe-b)); max-width: none;
+  gap: 0.5em; justify-content: center; font-size: 0.85em;
+}
+#ui.xhs-mode.is-touch .keys kbd { font-size: 0.92em; }
+
+/* The xhs host hands us a portrait viewport. Rotate the whole game surface 90° so the
+   player sees a true landscape game; canvas.clientWidth/Height then report landscape
+   dimensions to the renderer. When the host already gives landscape, nothing changes. */
+@media (orientation: portrait) {
+  html.xhs-mode body { background: #05070b; }
+  html.xhs-mode body #app {
+    inset: auto;
+    left: 50%;
+    top: 50%;
+    width: 100vh;
+    height: 100vw;
+    transform: translate(-50%, -50%) rotate(90deg);
+    transform-origin: center center;
+  }
+}

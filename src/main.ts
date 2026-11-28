@@ -16,7 +16,11 @@ const params = new URLSearchParams(location.search);
 const xhsLaunch = params.get('xhs') === '1' || import.meta.env.MODE === 'xhs';
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const uiRoot = document.getElementById('ui') as HTMLDivElement;
-if (xhsLaunch) uiRoot.classList.add('xhs-mode');
+if (xhsLaunch) {
+  uiRoot.classList.add('xhs-mode');
+  // host webview does not report pointer:coarse — force touch UI and the portrait→landscape canvas rotation
+  document.documentElement.classList.add('xhs-mode');
+}
 
 /** Display font: Barlow Condensed (c) The Barlow Project Authors, SIL Open Font License 1.1 — see public/assets/fonts/OFL-BarlowCondensed.txt */
 function installFonts(): void {
@@ -51,6 +55,7 @@ async function boot(): Promise<void> {
     skipTitle: params.get('menu') === '1',
     fps: params.get('fps') === '1',
     autopilot: params.get('bot') === '1',
+    forceTouch: xhsLaunch,
   });
 
   // event overrides from the URL (also used by the menu when present)

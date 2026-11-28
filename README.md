@@ -38,11 +38,11 @@ npm run preview    # 本地预览 dist/：http://localhost:4173/
 
 `?race=1` 跳过菜单直接开赛，可叠加 `w=sunset|day|storm|night`、`car=aurion|valken|zephyr`、`laps`、`ai`、`diff=0|1|2`、`q=low|medium|high|ultra`、`bot=1`（AI 代驾）、`hud=0`（隐藏界面）。
 
-小红书版本由 `minitool/` 独立构建入口管理，共用赛车模拟、渲染和音频核心；打开即进入快速开赛（1 圈、3 台简单 AI、落日天气、低画质），为宿主顶部 76px / 底部 34px 控件预留空间。为符合小红书上传格式限制，发布构建将所需 GLB 模型转换为自包含 JSON glTF，保留赛车和赛道场景；界面使用系统字体。构建脚本会移除不支持文件并校验剩余扩展名。`?xhs=1` 仍可用于标准 H5 版预览快速开赛流程。保持静态 WebGL 构建，不使用 WASM；竖屏设备会提示横屏游玩。微信小游戏暂不纳入此构建，待小红书流量验证后再单独评估运行时迁移与广告接入。
+小红书版本由 `minitool/` 独立构建入口管理，共用赛车模拟、渲染和音频核心；打开即进入快速开赛（1 圈、3 台简单 AI、落日天气、低画质）。按**横屏游戏**设计：宿主给竖屏视口时自动把整个游戏画布旋转 90° 并按横屏尺寸渲染（横过手机即可正向游玩），宿主本身给横屏视口则不旋转；不再弹「请横屏游玩」遮罩。HUD 按顶部 76px / 底部 34px 控件区排布：速度表在左、系统按钮在计时器与地图之间、计时器/起跑灯/漂移提示在中央纵向分层；强制启用触控按钮，底部提示改为手机端（转向/刹车/漂移/N₂O/复位/视角/暂停），不再出现键盘键位。为符合小红书上传格式限制，发布构建将所需 GLB 模型以 base64 包进 JSON，运行时在前端解码后直接交给 GLTFLoader（不使用 data URI 请求，避免小红书沙箱拒绝超长 data URL 导致启动失败）；启动必需的天空元数据在构建时内联进 JS（宿主会把相对 fetch 路径解析到 `/sim/` 并返回路径文本，导致裸 `.json()` 请求把启动带崩），模型响应增加 JSON 内容校验与失败兜底；保留赛车和赛道场景，界面使用系统字体。构建脚本会移除不支持文件并校验剩余扩展名。`?xhs=1` 仍可用于标准 H5 版预览快速开赛流程。保持静态 WebGL 构建，不使用 WASM。微信小游戏暂不纳入此构建，待小红书流量验证后再单独评估运行时迁移与广告接入。
 
-小红书发布 ZIP：`minitool/apex-velocity-xhs.zip`（当前 9.39 MB）；重新出包前先运行 `npm run build:minitool`。
+小红书发布 ZIP：`minitool/apex-velocity-xhs.zip`（当前 9.08 MB）；重新出包前先运行 `npm run build:minitool`，再用 ZIP_DEFLATED 打包 `minitool/dist/` 内的内容到压缩包根目录（`assets/` + `index.html`）。
 
-小红书发布资料：名称「极速之巅」（4/14 字）；简介「漂移集气，氮气冲线」（9/14 字）；图标 [xhs-icon.png](./minitool/materials/xhs-icon.png)（512×512 PNG）；封面 [xhs-cover.png](./minitool/materials/xhs-cover.png)（900×1200 PNG，3:4）。
+小红书发布资料：名称「极速之巅」（4/14 字）；简介「漂移集气，氮气冲线」（9/14 字）；图标 [xhs-icon.png](./minitool/materials/xhs-icon.png)（512×512 PNG，赛车尾部正视剪影 + 尾翼/尾灯/赛道虚线，小尺寸可辨）；封面 [xhs-cover.png](./minitool/materials/xhs-cover.png)（900×1200 PNG，3:4，实机画面 + 标题排版）。素材可用 `python tools/ui/gen_xhs_materials.py` 重新生成（封面底图来自 `materials/.raw-sunset.png`，由 Playwright 以 `?hud=0&w=sunset&q=high&bot=1` 截取）。旧版素材在 `minitool/materials/legacy/`。
 
 ## 目录
 

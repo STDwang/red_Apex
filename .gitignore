@@ -7,3 +7,5 @@ tools/**/_work
 tools/**/__pycache__
 .cache
 *.zip
+.workbuddy
+minitool/materials/

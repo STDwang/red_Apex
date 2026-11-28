@@ -38,11 +38,28 @@ export class TouchControls {
     this.steerPad = h('div', 'tbtn t-steer', `<span class="ar l">${ICON.left}</span><span class="ar r">${ICON.right}</span>`);
     this.knob = h('div', 'knob');
     this.steerPad.append(this.knob);
+
+    // 小红书版整块画面会在 CSS 里旋转 90°，此时方向盘的“右”在视口里是纵向的。
+    // 用两个箭头在屏幕上的真实位置求方向向量，旋转前后都能正确读出手指偏移。
+    const rightVector = (): { x: number; y: number } => {
+      const l = this.steerPad.querySelector('.ar.l')?.getBoundingClientRect();
+      const r = this.steerPad.querySelector('.ar.r')?.getBoundingClientRect();
+      if (!l || !r) return { x: 1, y: 0 };
+      const dx = r.left + r.width / 2 - (l.left + l.width / 2);
+      const dy = r.top + r.height / 2 - (l.top + l.height / 2);
+      const len = Math.hypot(dx, dy) || 1;
+      return { x: dx / len, y: dy / len };
+    };
     const setSteer = (e: PointerEvent) => {
       const r = this.steerPad.getBoundingClientRect();
-      const dx = (e.clientX - (r.left + r.width / 2)) / (r.width * 0.36);
-      // finger right of centre = steer right = negative
-      this.steer = -clamp(Math.abs(dx) < 0.08 ? 0 : dx, -1, 1);
+      const v = rightVector();
+      const span = Math.max(1, (Math.abs(v.x) * r.width + Math.abs(v.y) * r.height) * 0.36);
+      const along =
+        (e.clientX - (r.left + r.width / 2)) * v.x +
+        (e.clientY - (r.top + r.height / 2)) * v.y;
+      // 手指往右箭头方向推 => 车往右开。sim 约定 steer 正值为左，故取负号。
+      // 旧版在旋转态下按视口 X 轴读数（实际是方向盘的短轴），推右读不到输入，车看着像反着走。
+      this.steer = -clamp(Math.abs(along) < span * 0.08 ? 0 : along / span, -1, 1);
     };
     this.steerPad.addEventListener('pointerdown', (e) => {
       this.steerId = e.pointerId;
@@ -136,6 +153,7 @@ export class TouchControls {
     t.throttle = racing && !this.brake ? 1 : 0;
     t.handbrake = this.drift ? 1 : 0;
     t.nitro = this.nitro;
+    // 摇杆帽跟随手指方向（局部 X 轴，旋转由父容器负责）
     this.knob.style.transform = `translate3d(${(-this.steer * 34).toFixed(1)}%, 0, 0)`;
     if (race) {
       const p = race.player;

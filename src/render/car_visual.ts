@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Car } from '../sim/car';
 import type { CarModelMeta, CarSpec } from '../sim/car_specs';
 import { inject, patchMaterial, ShaderHook, U } from './shared';
+import { parseXhsGltf } from './xhs_model';
 
 const loader = new GLTFLoader();
 const gltfCache = new Map<string, Promise<THREE.Group | null>>();
@@ -32,7 +33,7 @@ function loadCarModel(id: string, lod: number): Promise<THREE.Group | null> {
       if (miniTool) {
         const response = await fetch(url);
         if (!response.ok) return null;
-        const gltf = await loader.parseAsync(await response.text(), `${import.meta.env.BASE_URL}assets/cars/`);
+        const gltf = await parseXhsGltf(loader, response, `${import.meta.env.BASE_URL}assets/cars/`);
         return gltf.scene;
       }
       return new Promise<THREE.Group | null>((resolve) => {

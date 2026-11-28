@@ -1,5 +1,6 @@
 // Sky dome (HDRI encoded as gamma/range JPG), image-based lighting, sun/fog setup per weather preset.
 import * as THREE from 'three';
+import skyMetaJson from '../../public/assets/sky/sky.json';
 import type { Engine } from './engine';
 import { U, loadTextureAsync } from './shared';
 
@@ -152,7 +153,9 @@ export class Sky {
 
   async load(id: WeatherId): Promise<void> {
     const base = `${import.meta.env.BASE_URL}assets/sky/`;
-    if (!this.meta) this.meta = (await (await fetch(`${base}sky.json`)).json()) as Record<string, SkyMeta>;
+    // Metadata is compiled in: the xhs host resolves relative fetch paths against /sim/
+    // and answers with a path hint instead of JSON, which crashed boot before.
+    if (!this.meta) this.meta = skyMetaJson as Record<string, SkyMeta>;
     const w = WEATHER[id];
     const m = this.meta[id];
     let tex = this.textures.get(id);

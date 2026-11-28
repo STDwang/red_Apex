@@ -20,6 +20,8 @@ export interface UIOptions {
   skipTitle: boolean;
   fps: boolean;
   autopilot: boolean;
+  /** force on-screen touch controls (xhs host does not report pointer:coarse) */
+  forceTouch?: boolean;
 }
 
 type Ctx = 'menu' | 'sheet';
@@ -112,7 +114,7 @@ export class UI {
     this.game = game;
     this.root = root;
     this.opts = opts;
-    this.isTouch = isTouchDevice();
+    this.isTouch = opts.forceTouch === true || isTouchDevice();
     if (!opts.hud) root.classList.add('ui-off');
     if (this.isTouch) root.classList.add('is-touch');
 

@@ -12,23 +12,11 @@ function glbToJson(buffer, path) {
   if (buffer.toString('ascii', 0, 4) !== 'glTF' || buffer.readUInt32LE(4) !== 2) {
     throw new Error(`Unsupported GLB version: ${path}`);
   }
-  let offset = 12;
-  let document;
-  let binary;
-  while (offset < buffer.length) {
-    const length = buffer.readUInt32LE(offset);
-    const type = buffer.readUInt32LE(offset + 4);
-    offset += 8;
-    const chunk = buffer.subarray(offset, offset + length);
-    offset += length;
-    if (type === 0x4e4f534a) document = JSON.parse(chunk.toString('utf8').replace(/\0+$/, '').trim());
-    if (type === 0x004e4942) binary = chunk;
-  }
-  if (!document || !document.buffers?.length || !binary || document.buffers.length !== 1) {
-    throw new Error(`GLB must contain one JSON document and one binary buffer: ${path}`);
-  }
-  document.buffers[0].uri = `data:application/octet-stream;base64,${binary.toString('base64')}`;
-  return JSON.stringify(document);
+  // Keep the whole GLB container as base64. Emitting glTF JSON with a data:
+  // buffer URI makes THREE.FileLoader fetch that URL; the mini-app sandbox
+  // rejects it and the game fails to start. The runtime decodes locally and
+  // hands the GLB ArrayBuffer straight to GLTFLoader.parseAsync.
+  return JSON.stringify({ glb: buffer.toString('base64') });
 }
 
 async function visit(directory) {

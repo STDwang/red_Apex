@@ -205,8 +205,16 @@ export class Hud {
   private buildKeys(): void {
     const dev = this.game.input.lastDevice;
     const k = (keys: string[], label: string) => `<span>${keys.map((x) => `<kbd>${x}</kbd>`).join('')}${label}</span>`;
-    this.keys.innerHTML =
-      dev === 'gamepad'
+    const touch = this.root.parentElement?.classList.contains('is-touch') === true || dev === 'touch';
+    this.keys.innerHTML = touch
+      ? k(['◀', '▶'], '转向') +
+        k(['刹车'], '减速') +
+        k(['漂移'], '集气') +
+        k(['N₂O'], '氮气') +
+        k(['复位'], '') +
+        k(['视角'], '') +
+        k(['Ⅱ'], '暂停')
+      : dev === 'gamepad'
         ? k(['A'], '漂移') + k(['X'], '氮气') + k(['Y'], '视角') + k(['START'], '暂停')
         : k(['↑', '↓', '←', '→'], '驾驶') + k(['Shift'], '+方向 漂移') + k(['Ctrl'], '氮气') + k(['R'], '复位') + k(['C'], '视角') + k(['Esc'], '暂停');
   }
