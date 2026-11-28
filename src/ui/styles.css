@@ -518,3 +518,27 @@ kbd { display: inline-grid; place-items: center; min-width: 1.75em; height: 1.75
     transform-origin: center center;
   }
 }
+
+/* ------------------------------------------------------------------ xhs social & rank */
+.results .acts { flex-wrap: wrap; }
+.xhsModal { width: min(36em, 90vw); }
+.xhs-modal-body { margin: 0.4em 0 1.2em; color: rgba(244, 246, 249, 0.9); font-size: 1.12em; line-height: 1.6; }
+.xhs-lead { margin: 0 0 0.8em; }
+.xhs-steps { display: flex; flex-direction: column; gap: 0.6em; margin: 0.8em 0; padding: 0.8em 1em; background: rgba(255, 255, 255, 0.06); border-left: 0.22em solid var(--accent); }
+.xhs-steps .num { display: inline-block; min-width: 2em; color: var(--accent); font-weight: 800; }
+.xhs-note { margin: 0.6em 0 0; font-size: 0.9em; color: var(--dim); }
+
+.xhsRank { width: min(44em, 92vw) !important; max-height: 86vh; }
+.xhs-rank-tabs { display: flex; gap: 0.5em; margin-bottom: 0.8em; }
+.xhs-tab { flex: 1; padding: 0.48em 0.8em; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.05); color: rgba(244, 246, 249, 0.78); font: 700 1.05em/1.2 inherit; cursor: pointer; pointer-events: auto; }
+.xhs-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.xhs-rank-my { display: flex; justify-content: space-between; align-items: baseline; padding: 0.65em 0.9em; margin-bottom: 0.7em; background: rgba(255, 83, 38, 0.14); border: 1px solid rgba(255, 83, 38, 0.42); font-size: 1.08em; }
+.xhs-rank-list { max-height: 18em; overflow-y: auto; pointer-events: auto; padding-right: 0.2em; margin-bottom: 0.8em; }
+.xhs-rank-row { display: grid; grid-template-columns: 3.2em 1fr auto; align-items: center; padding: 0.45em 0.6em; border-bottom: 1px solid rgba(255, 255, 255, 0.08); font-size: 1.05em; }
+.xhs-rank-row .rk { font-weight: 800; color: var(--dim); }
+.xhs-rank-row.top1 .rk { color: #fbbf24; }
+.xhs-rank-row.top2 .rk { color: #cbd5e1; }
+.xhs-rank-row.top3 .rk { color: #fb923c; }
+.xhs-rank-row .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 0.8em; }
+.xhs-rank-empty { padding: 2em 1em; text-align: center; color: var(--dim); font-size: 1.05em; }
+.xhs-rank-acts { display: flex; gap: 0.8em; }

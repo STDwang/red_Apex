@@ -12,6 +12,16 @@ import { clamp, fmtTime, h, isTouchDevice, setText, toggle } from './dom';
 import { Hud } from './hud';
 import { bigItem, ctaItem, ghostItem, Item, NavAction, optionRow, Page, sliderRow } from './menu';
 import { TouchControls } from './touch';
+import {
+  canShowLeaderboard,
+  queryLeaderboard,
+  type RankPeriod,
+  scoreToLapTime,
+  shareRaceNote,
+  shareToFriend,
+  submitLapScore,
+} from '../xhs/minitool';
+import { renderRacePoster } from '../xhs/poster';
 
 export interface UIOptions {
   /** false = render no UI at all (clean screenshots) */
@@ -22,6 +32,8 @@ export interface UIOptions {
   autopilot: boolean;
   /** force on-screen touch controls (xhs host does not report pointer:coarse) */
   forceTouch?: boolean;
+  /** enable Xiaohongshu mini-tool social & leaderboard entries */
+  xhsMode?: boolean;
 }
 
 type Ctx = 'menu' | 'sheet';
@@ -99,6 +111,7 @@ export class UI {
   private resultsT = 0;
   private pbBefore = 0;
   private qualityAtOpen: QualityName | 'auto' = settings.quality;
+  private xhsRankEnabled = true;
 
   // showroom camera
   private drag: { x: number; y: number; id: number } | null = null;
@@ -117,6 +130,11 @@ export class UI {
     this.isTouch = opts.forceTouch === true || isTouchDevice();
     if (!opts.hud) root.classList.add('ui-off');
     if (this.isTouch) root.classList.add('is-touch');
+    if (opts.xhsMode) {
+      void canShowLeaderboard().then((ok) => {
+        this.xhsRankEnabled = ok;
+      });
+    }
 
     // ---- layers (back to front)
     this.hud = new Hud(game, root, opts.fps);
@@ -341,6 +359,14 @@ export class UI {
     p.add(bigItem(3, '赛事设置', 'EVENT SETUP', () => this.push(this.eventPage(), 'menu')));
     p.add(bigItem(4, '设置', 'SETTINGS', () => this.push(this.settingsPage('menu'), 'menu')));
     p.add(bigItem(5, '操作说明', 'CONTROLS', () => this.push(this.controlsPage(), 'menu')));
+    if (this.opts.xhsMode) {
+      let idx = 6;
+      if (this.xhsRankEnabled) {
+        p.add(bigItem(idx++, '排行榜', 'LEADERBOARD', () => this.openLeaderboard('menu')));
+      }
+      p.add(bigItem(idx++, '转发朋友', 'SHARE GAME', () => void this.triggerShareFriend('menu')));
+      p.add(bigItem(idx++, '关注作者', 'FOLLOW AUTHOR', () => this.openFollowGuide('menu')));
+    }
     p.onBack = () => {
       this.closeAll();
       this.showTitle();
@@ -661,8 +687,16 @@ export class UI {
       }),
     );
     p.add(bigItem(3, '设置', 'SETTINGS', () => this.push(this.settingsPage('sheet'), 'sheet')));
+    let pauseIdx = 4;
+    if (this.opts.xhsMode) {
+      if (this.xhsRankEnabled) {
+        p.add(bigItem(pauseIdx++, '排行榜', 'LEADERBOARD', () => this.openLeaderboard('sheet')));
+      }
+      p.add(bigItem(pauseIdx++, '转发朋友', 'SHARE GAME', () => void this.triggerShareFriend('sheet')));
+      p.add(bigItem(pauseIdx++, '关注作者', 'FOLLOW AUTHOR', () => this.openFollowGuide('sheet')));
+    }
     p.add(
-      bigItem(4, '返回主菜单', 'QUIT TO MENU', () => {
+      bigItem(pauseIdx, '返回主菜单', 'QUIT TO MENU', () => {
         this.closeAll();
         void this.game.quitToMenu();
       }),
@@ -685,6 +719,9 @@ export class UI {
     const solo = race.cars.length < 2;
     const title = solo ? '练习结束' : pos === 1 ? '冠军' : pos === 2 ? '亚军' : pos === 3 ? '季军' : '比赛结束';
     const newPb = inf.bestLap > 0 && (this.pbBefore === 0 || inf.bestLap < this.pbBefore - 1e-4);
+    if (this.opts.xhsMode && inf.bestLap > 0) {
+      void submitLapScore(inf.bestLap);
+    }
     const top = h('div', 'top');
     top.innerHTML =
       (solo ? '' : `<div class="place"><span class="${pos <= 3 ? 'accent-text' : ''}">${pos}</span><sup>${ordinal(pos)}</sup></div>`) +
@@ -723,13 +760,40 @@ export class UI {
         void this.game.restartRace();
       }),
     );
-    p.add(
-      ctaItem('返回菜单', 'BACK TO MENU', () => {
-        this.closeAll();
-        void this.game.quitToMenu();
-      }),
-    );
-    p.items[1].el.classList.replace('cta', 'ghostBtn');
+    if (this.opts.xhsMode) {
+      p.add(
+        ctaItem('分享战绩', 'POST NOTE', () => {
+          void this.triggerShareRaceNote({
+            trackNameCn: TRACKS[settings.track].nameCn,
+            trackNameEn: TRACKS[settings.track].name,
+            carName: race.player.spec.name,
+            carNameCn: race.player.spec.nameCn,
+            paint: settings.paint,
+            position: pos,
+            totalCars: race.cars.length,
+            bestLapText: inf.bestLap > 0 ? fmtTime(inf.bestLap) : '--:--.---',
+            finishTimeText: inf.finished ? fmtTime(inf.finishTime) : '--:--.---',
+            isNewPb: newPb,
+          });
+        }),
+      );
+      const addResultGhost = (label: string, fn: () => void) => {
+        const it = ghostItem(label, fn);
+        it.el.classList.replace('ghost', 'ghostBtn');
+        p.add(it);
+      };
+      addResultGhost('转发朋友', () => void this.triggerShareFriend('sheet'));
+      if (this.xhsRankEnabled) {
+        addResultGhost('排行榜', () => this.openLeaderboard('sheet'));
+      }
+      addResultGhost('关注作者', () => this.openFollowGuide('sheet'));
+    }
+    const menuBtn = ghostItem('返回菜单', () => {
+      this.closeAll();
+      void this.game.quitToMenu();
+    });
+    menuBtn.el.classList.replace('ghost', 'ghostBtn');
+    p.add(menuBtn);
     this.push(p, 'sheet');
   }
 
@@ -892,5 +956,137 @@ export class UI {
       }
       break;
     }
+  }
+
+  // ------------------------------------------------------------------ 小红书小工具扩展入口
+  private showXhsModal(ctx: Ctx, titleCn: string, titleEn: string, bodyHtml: string): void {
+    const p = new Page('pausePanel xhsModal', titleCn, titleEn);
+    const body = h('div', 'xhs-modal-body');
+    body.innerHTML = bodyHtml;
+    p.el.insertBefore(body, p.list);
+    const close = () => this.pop();
+    p.add(ctaItem('知道了', 'CLOSE', close));
+    p.onBack = close;
+    this.push(p, ctx);
+  }
+
+  private openFollowGuide(ctx: Ctx): void {
+    this.showXhsModal(
+      ctx,
+      '关注作者',
+      'FOLLOW AUTHOR',
+      `<p class="xhs-lead">新版小红书小工具已在容器右上角提供常驻关注入口：</p>` +
+        `<div class="xhs-steps">` +
+        `<div><span class="num">01</span>点击页面右上角 <b>「···」</b> 更多按钮</div>` +
+        `<div><span class="num">02</span>点击作者名旁的 <b>「关注」</b> 即可订阅更新</div>` +
+        `</div>` +
+        `<p class="xhs-note">新赛道、新座驾与活动更新将第一时间推送给已关注车手。</p>`,
+    );
+  }
+
+  private async triggerShareFriend(ctx: Ctx): Promise<void> {
+    const res = await shareToFriend();
+    if (!res.ok) {
+      this.showXhsModal(ctx, '转发朋友', 'SHARE TO FRIENDS', `<p class="xhs-lead">${res.message}</p>`);
+    }
+  }
+
+  private async triggerShareRaceNote(posterInput: Parameters<typeof renderRacePoster>[0]): Promise<void> {
+    const dataUrl = renderRacePoster(posterInput);
+    if (!dataUrl) {
+      this.showXhsModal('sheet', '分享战绩', 'SHARE RESULT', '<p class="xhs-lead">生成战绩海报失败，请稍后重试。</p>');
+      return;
+    }
+    const title = posterInput.position === 1 ? '赤霞湾夺冠！来挑战我的圈速' : `极速之巅最快圈 ${posterInput.bestLapText}`;
+    const content = `刚在《极速之巅 APEX VELOCITY》驾驶 ${posterInput.carNameCn} 跑出 ${posterInput.bestLapText}！点击下方小工具一起来飙车～ #极速之巅 #小红书小游戏 #赛车游戏`;
+    const res = await shareRaceNote({ imageDataUrl: dataUrl, title, content });
+    if (!res.ok) {
+      this.showXhsModal('sheet', '分享战绩', 'SHARE RESULT', `<p class="xhs-lead">${res.message}</p>`);
+    }
+  }
+
+  private openLeaderboard(ctx: Ctx): void {
+    const p = new Page('pausePanel wide xhsRank', '最快圈排行榜', 'CIRCUIT LEADERBOARD');
+    const periods: { id: RankPeriod; label: string }[] = [
+      { id: 'all', label: '总榜' },
+      { id: 'month', label: '月榜' },
+      { id: 'week', label: '周榜' },
+      { id: 'day', label: '日榜' },
+    ];
+    let currentPeriod: RankPeriod = 'all';
+
+    const tabs = h('div', 'xhs-rank-tabs');
+    const myBar = h('div', 'xhs-rank-my');
+    const listWrap = h('div', 'xhs-rank-list');
+    p.el.insertBefore(tabs, p.list);
+    p.el.insertBefore(myBar, p.list);
+    p.el.insertBefore(listWrap, p.list);
+
+    const renderTabs = () => {
+      tabs.replaceChildren();
+      for (const tab of periods) {
+        const btn = h('button', `xhs-tab${tab.id === currentPeriod ? ' active' : ''}`, tab.label);
+        btn.type = 'button';
+        btn.addEventListener('click', () => {
+          if (currentPeriod === tab.id) return;
+          currentPeriod = tab.id;
+          renderTabs();
+          void loadRank(false);
+        });
+        tabs.append(btn);
+      }
+    };
+
+    const loadRank = async (forceRefresh: boolean) => {
+      myBar.innerHTML = '<span class="micro">MY RANK 我的排名</span><b>查询中…</b>';
+      listWrap.innerHTML = '<div class="xhs-rank-empty">正在加载全服榜单…</div>';
+      const res = await queryLeaderboard(currentPeriod, forceRefresh);
+      if (!res.ok) {
+        if (res.reason === 'unauthorized') this.xhsRankEnabled = false;
+        myBar.innerHTML = '<span class="micro">MY RANK 我的排名</span><b>暂不可用</b>';
+        listWrap.innerHTML = `<div class="xhs-rank-empty">${res.message ?? '排行榜暂不可用'}</div>`;
+        return;
+      }
+
+      const my = res.my;
+      if (!my || my.status === 'NOT_PARTICIPATING' || my.status === 'NO_SCORE') {
+        myBar.innerHTML = '<span class="micro">MY RANK 我的排名</span><b>暂无上榜成绩（完赛即自动冲榜）</b>';
+      } else if (my.status === 'OVER_LIMIT') {
+        myBar.innerHTML = '<span class="micro">MY RANK 我的排名</span><b>500+</b>';
+      } else {
+        const myLap = my.score !== null ? fmtTime(scoreToLapTime(my.score)) : '-:--.---';
+        myBar.innerHTML = `<span class="micro">MY RANK 我的排名</span><b>第 ${my.rank ?? '-'} 名 · <span class="num">${myLap}</span></b>`;
+      }
+
+      if (!res.list.length) {
+        listWrap.innerHTML = '<div class="xhs-rank-empty">本期暂无车手上榜，快去跑出第一圈吧！</div>';
+        return;
+      }
+
+      listWrap.innerHTML = res.list
+        .map((row) => {
+          const rawName = row.nickname || '匿名车手';
+          const name = rawName.replace(/[&<>"']/g, (ch) =>
+            ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;',
+          );
+          const lap = fmtTime(scoreToLapTime(row.score));
+          const topCls = row.rank <= 3 ? ` top${row.rank}` : '';
+          return `<div class="xhs-rank-row${topCls}"><span class="rk">${row.rank}</span><span class="nm">${name}</span><span class="sc num">${lap}</span></div>`;
+        })
+        .join('');
+    };
+
+    renderTabs();
+    void loadRank(false);
+
+    const refreshBtn = ghostItem('刷新榜单', () => void loadRank(true));
+    refreshBtn.el.classList.replace('ghost', 'ghostBtn');
+    const backBtn = ctaItem('返回', 'BACK', () => this.pop());
+    p.list.className = 'acts xhs-rank-acts';
+    p.horizontal = true;
+    p.add(refreshBtn);
+    p.add(backBtn);
+    p.onBack = () => this.pop();
+    this.push(p, ctx);
   }
 }

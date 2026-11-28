@@ -56,6 +56,7 @@ async function boot(): Promise<void> {
     fps: params.get('fps') === '1',
     autopilot: params.get('bot') === '1',
     forceTouch: xhsLaunch,
+    xhsMode: xhsLaunch,
   });
 
   // event overrides from the URL (also used by the menu when present)

@@ -1,4 +1,4 @@
-import { readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,6 +45,10 @@ async function visit(directory) {
     if (!allowedExtensions.has(extension)) {
       throw new Error(`Unsupported minitool upload file type: ${path}`);
     }
+  }
+  const remaining = await readdir(directory);
+  if (remaining.length === 0 && directory !== dist) {
+    await rmdir(directory);
   }
 }
 
