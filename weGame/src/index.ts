@@ -118,10 +118,21 @@ function fmtRaceClock(sec: number): string {
   return `${String(m).padStart(2, '0')}:${rem < 10 ? '0' : ''}${rem.toFixed(1)}`;
 }
 
-// 多指触控状态（左半屏转向 + 右半屏漂移/氮气）
+// 多指触控状态（左手圆盘摇杆锁定唯一 identifier + 右半屏漂移/氮气独立互不冲突）
 const touches = new Map<number, { x: number; y: number }>();
-const controls = { left: false, right: false, drift: false, nitro: false };
+const controls = { steer: 0, knobX: 0, knobY: 0, joyActive: false, drift: false, nitro: false };
+let joyTouchId: number | null = null;
 let prevNitroBtn = false;
+
+function getJoyGeom(): { cx: number; cy: number; outerR: number; maxDrag: number; knobR: number } {
+  return {
+    cx: safe.left + 76,
+    cy: renderer.height - safe.bottom - 70,
+    outerR: 56,
+    maxDrag: 38,
+    knobR: 24,
+  };
+}
 
 function showToast(msg: string): void {
   toastMsg = msg;
@@ -201,18 +212,42 @@ function enterMenuPreview(): void {
 }
 
 function updateTouchControls(): void {
-  controls.left = false;
-  controls.right = false;
   controls.drift = false;
   controls.nitro = false;
   const W = renderer.width;
   const H = renderer.height;
-  for (const pt of touches.values()) {
+  const joy = getJoyGeom();
+
+  // 更新左手锁定摇杆手指
+  if (joyTouchId !== null && touches.has(joyTouchId)) {
+    const pt = touches.get(joyTouchId)!;
+    let dx = pt.x - joy.cx;
+    let dy = pt.y - joy.cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > joy.maxDrag) {
+      dx = (dx / dist) * joy.maxDrag;
+      dy = (dy / dist) * joy.maxDrag;
+    }
+    controls.joyActive = true;
+    controls.knobX = dx;
+    controls.knobY = dy;
+    const normX = dx / joy.maxDrag;
+    // sim 约定 steer 正值为左、负值为右，带 8% 死区
+    controls.steer = Math.abs(normX) < 0.08 ? 0 : -Math.max(-1, Math.min(1, normX));
+  } else {
+    joyTouchId = null;
+    controls.joyActive = false;
+    controls.knobX = 0;
+    controls.knobY = 0;
+    controls.steer = 0;
+  }
+
+  // 右半屏漂移与氮气按钮（排除左手摇杆手指）
+  for (const [id, pt] of touches.entries()) {
+    if (id === joyTouchId) continue;
     if (pt.y < H * 0.48) continue;
-    if (pt.x < W * 0.22) controls.left = true;
-    else if (pt.x < W * 0.44) controls.right = true;
-    else if (pt.x > W * 0.78) controls.nitro = true;
-    else if (pt.x > W * 0.58) controls.drift = true;
+    if (pt.x > W * 0.78) controls.nitro = true;
+    else if (pt.x > W * 0.56) controls.drift = true;
   }
   hudDirty = true;
 }
@@ -233,6 +268,9 @@ function bindTouchEvents(): void {
   wx.onTouchStart((e: any) => {
     for (const t of e.changedTouches || []) {
       touches.set(t.identifier, { x: t.clientX, y: t.clientY });
+      if (screen === 'race' && !racePaused && joyTouchId === null && t.clientX < renderer.width * 0.46 && t.clientY > renderer.height * 0.35) {
+        joyTouchId = t.identifier;
+      }
       if (screen !== 'race' || racePaused || t.clientY < renderer.height * 0.45) {
         handleTap(t.clientX, t.clientY);
       }
@@ -243,13 +281,14 @@ function bindTouchEvents(): void {
     for (const t of e.changedTouches || []) {
       touches.set(t.identifier, { x: t.clientX, y: t.clientY });
     }
-    if (screen === 'race') updateTouchControls();
+    if (screen === 'race' && !racePaused) updateTouchControls();
   });
   const onEnd = (e: any) => {
     for (const t of e.changedTouches || []) {
       touches.delete(t.identifier);
+      if (t.identifier === joyTouchId) joyTouchId = null;
     }
-    if (screen === 'race') updateTouchControls();
+    if (screen === 'race' && !racePaused) updateTouchControls();
   };
   wx.onTouchEnd(onEnd);
   wx.onTouchCancel(onEnd);
@@ -561,10 +600,47 @@ function renderHudCanvas(): void {
       });
     }
 
-    // 4. 底部 4 个极简轻透触控键（按压高亮）
+    // 4. 左侧圆盘拖拽摇杆 + 右侧漂移/氮气轻透触控键
+    const joy = getJoyGeom();
+    ctx.save();
+    // 外圆盘底座
+    ctx.beginPath();
+    ctx.arc(joy.cx, joy.cy, joy.outerR, 0, Math.PI * 2);
+    ctx.fillStyle = controls.joyActive ? 'rgba(10,14,22,0.52)' : 'rgba(10,14,22,0.38)';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = controls.joyActive ? 'rgba(255,255,255,0.65)' : 'rgba(255,255,255,0.3)';
+    ctx.stroke();
+
+    // 内虚线引导圈 + 左右方向小箭头
+    ctx.beginPath();
+    ctx.setLineDash([4, 4]);
+    ctx.arc(joy.cx, joy.cy, joy.outerR * 0.58, 0, Math.PI * 2);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('◀', joy.cx - joy.outerR + 13, joy.cy);
+    ctx.fillText('▶', joy.cx + joy.outerR - 13, joy.cy);
+
+    // 可拖拽发光摇杆球
+    const kx = joy.cx + controls.knobX;
+    const ky = joy.cy + controls.knobY;
+    ctx.beginPath();
+    ctx.arc(kx, ky, joy.knobR, 0, Math.PI * 2);
+    ctx.fillStyle = controls.joyActive ? 'rgba(255,140,66,0.9)' : 'rgba(255,255,255,0.36)';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = controls.joyActive ? '#ffffff' : 'rgba(255,255,255,0.75)';
+    ctx.stroke();
+    ctx.restore();
+
+    // 右侧漂移与氮气触控键
     const by = H - safe.bottom - 70;
-    drawRoundRect(ctx, safe.left, by, 84, 62, 16, controls.left ? 'rgba(56,189,248,0.55)' : 'rgba(10,14,22,0.42)', 'rgba(255,255,255,0.28)');
-    drawRoundRect(ctx, safe.left + 96, by, 84, 62, 16, controls.right ? 'rgba(56,189,248,0.55)' : 'rgba(10,14,22,0.42)', 'rgba(255,255,255,0.28)');
     drawRoundRect(ctx, W - safe.right - 190, by, 86, 62, 16, controls.drift ? 'rgba(250,204,21,0.65)' : 'rgba(10,14,22,0.42)', 'rgba(250,204,21,0.65)');
     drawRoundRect(
       ctx,
@@ -578,12 +654,9 @@ function renderHudCanvas(): void {
     );
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 20px sans-serif';
+    ctx.font = 'bold 15px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('◀', safe.left + 42, by + 31);
-    ctx.fillText('▶', safe.left + 138, by + 31);
-    ctx.font = 'bold 15px sans-serif';
     ctx.fillText('漂移', W - safe.right - 147, by + 31);
     ctx.fillText(p.nitroBottles > 0 ? `N₂O ×${p.nitroBottles}` : 'N₂O', W - safe.right - 46, by + 31);
   } else if (screen === 'results' && lastReward) {
@@ -685,7 +758,7 @@ function tick(): void {
   if (screen === 'race' && race && !racePaused) {
     const inp = makeInput();
     inp.throttle = 1; // 手机横屏自动油门
-    inp.steer = (controls.left ? 1 : 0) - (controls.right ? 1 : 0);
+    inp.steer = controls.steer;
     inp.handbrake = controls.drift ? 1 : 0;
     inp.nitro = controls.nitro && !prevNitroBtn;
     if (inp.nitro && race.player.nitroBottles > 0 && !race.player.nitroOn) {

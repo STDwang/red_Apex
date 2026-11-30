@@ -23,6 +23,8 @@ export class TouchControls {
   private knob: HTMLDivElement;
   private nitroBtn: HTMLDivElement;
   private steer = 0;
+  private knobX = 0;
+  private knobY = 0;
   private steerId = -1;
   private brake = false;
   private drift = false;
@@ -53,15 +55,26 @@ export class TouchControls {
     const setSteer = (e: PointerEvent) => {
       const r = this.steerPad.getBoundingClientRect();
       const v = rightVector();
-      const span = Math.max(1, (Math.abs(v.x) * r.width + Math.abs(v.y) * r.height) * 0.36);
-      const along =
-        (e.clientX - (r.left + r.width / 2)) * v.x +
-        (e.clientY - (r.top + r.height / 2)) * v.y;
-      // 手指往右箭头方向推 => 车往右开。sim 约定 steer 正值为左，故取负号。
-      // 旧版在旋转态下按视口 X 轴读数（实际是方向盘的短轴），推右读不到输入，车看着像反着走。
-      this.steer = -clamp(Math.abs(along) < span * 0.08 ? 0 : along / span, -1, 1);
+      // 局部下向量（与右向量正交，确保 CSS 旋转 90° 后 2D 圆盘拖拽依然跟手）
+      const vy = { x: -v.y, y: v.x };
+      const radius = Math.max(1, Math.min(r.width, r.height) * 0.36);
+      const ox = e.clientX - (r.left + r.width / 2);
+      const oy = e.clientY - (r.top + r.height / 2);
+      let lx = ox * v.x + oy * v.y;
+      let ly = ox * vy.x + oy * vy.y;
+      const dist = Math.hypot(lx, ly);
+      if (dist > radius) {
+        lx = (lx / dist) * radius;
+        ly = (ly / dist) * radius;
+      }
+      this.knobX = lx / radius;
+      this.knobY = ly / radius;
+      // 手指往右推 => 车往右转；sim 约定 steer 正值为左，故取负号并带 8% 死区
+      const rawX = lx / radius;
+      this.steer = -clamp(Math.abs(rawX) < 0.08 ? 0 : rawX, -1, 1);
     };
     this.steerPad.addEventListener('pointerdown', (e) => {
+      if (this.steerId !== -1) return;
       this.steerId = e.pointerId;
       capture(this.steerPad, e.pointerId);
       this.steerPad.classList.add('down');
@@ -75,6 +88,8 @@ export class TouchControls {
       if (e.pointerId !== this.steerId) return;
       this.steerId = -1;
       this.steer = 0;
+      this.knobX = 0;
+      this.knobY = 0;
       this.steerPad.classList.remove('down');
     };
     this.steerPad.addEventListener('pointerup', endSteer);
@@ -137,6 +152,9 @@ export class TouchControls {
       t.nitro = false;
       t.handbrake = 0;
       this.steer = 0;
+      this.knobX = 0;
+      this.knobY = 0;
+      this.steerId = -1;
       this.brake = this.drift = this.nitro = false;
     }
   }
@@ -153,8 +171,8 @@ export class TouchControls {
     t.throttle = racing && !this.brake ? 1 : 0;
     t.handbrake = this.drift ? 1 : 0;
     t.nitro = this.nitro;
-    // 摇杆帽跟随手指方向（局部 X 轴，旋转由父容器负责）
-    this.knob.style.transform = `translate3d(${(-this.steer * 34).toFixed(1)}%, 0, 0)`;
+    // 圆盘摇杆帽 2D 跟随手指拖拽（限制在圆盘半径内）
+    this.knob.style.transform = `translate3d(${(this.knobX * 72).toFixed(1)}%, ${(this.knobY * 72).toFixed(1)}%, 0)`;
     if (race) {
       const p = race.player;
       this.nitroBtn.style.setProperty('--p', (p.nitroOn ? p.nitroTime / p.spec.nitroDuration : p.nitro).toFixed(3));
