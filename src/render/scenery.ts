@@ -7,10 +7,11 @@ import { fbm2, mod, Rng, smoothstep } from '../sim/math';
 import type { Track, ZoneDef } from '../sim/track';
 import type { Engine } from './engine';
 import { inject, loadTextureAsync, patchMaterial, ShaderHook, U } from './shared';
+import { loadWxGlbSync } from './wx_glb';
 import { parseXhsGltf } from './xhs_model';
 import type { World } from './world';
 
-const ENV = () => `${import.meta.env.BASE_URL}assets/env/`;
+const ENV = () => (import.meta.env.MODE === 'wechatgame' ? 'subpackages/env/assets/env/' : `${import.meta.env.BASE_URL}assets/env/`);
 
 interface ManifestAsset {
   id: string;
@@ -36,9 +37,16 @@ async function loadParts(file: string): Promise<Part[]> {
   const url = ENV() + file;
   let scene: THREE.Group;
   try {
-    scene = import.meta.env.MODE === 'xhs'
-      ? (await parseXhsGltf(gltf, await fetch(url), ENV())).scene
-      : (await gltf.loadAsync(url)).scene;
+    if (import.meta.env.MODE === 'wechatgame') {
+      const binUrl = ENV() + file.replace(/\.glb$/i, '.bin');
+      const loaded = loadWxGlbSync(binUrl);
+      if (!loaded) return [];
+      scene = loaded;
+    } else if (import.meta.env.MODE === 'xhs') {
+      scene = (await parseXhsGltf(gltf, await fetch(url), ENV())).scene;
+    } else {
+      scene = (await gltf.loadAsync(url)).scene;
+    }
   } catch {
     // one missing model must not abort the whole race — skip this scenery piece
     return [];
@@ -277,7 +285,12 @@ export class Scenery {
   async build(): Promise<void> {
     let manifest: Manifest;
     try {
-      manifest = (await (await fetch(`${ENV()}manifest.json`)).json()) as Manifest;
+      if (import.meta.env.MODE === 'wechatgame' && typeof (globalThis as any).wx?.getFileSystemManager === 'function') {
+        const text = (globalThis as any).wx.getFileSystemManager().readFileSync(`${ENV()}manifest.json`, 'utf8');
+        manifest = JSON.parse(String(text)) as Manifest;
+      } else {
+        manifest = (await (await fetch(`${ENV()}manifest.json`)).json()) as Manifest;
+      }
     } catch {
       console.warn('[scenery] environment pack missing');
       return;

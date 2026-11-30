@@ -36,6 +36,14 @@ export interface RaceOptions {
   difficulty: number;
   mode: 'race' | 'timetrial';
   autopilot?: boolean;
+  /** 段位关卡 ID（用于首通奖励与推关） */
+  stageId?: number;
+  /** 开局满氮气加持 */
+  startFullNitro?: boolean;
+  /** AI 速度微调偏移 */
+  aiSkillOffset?: number;
+  /** 玩家专属升级后 CarSpec（不影响 AI） */
+  playerSpec?: CarSpec;
 }
 
 export interface LoadingState {
@@ -353,6 +361,9 @@ export class Game {
       steerAssist: 1,
       autoGear: settings.autoGear,
       specs: this.specs ?? undefined,
+      playerSpec: opts.playerSpec,
+      startFullNitro: opts.startFullNitro,
+      aiSkillOffset: opts.aiSkillOffset,
     };
     const race = new RaceSim(track, cfg);
     race.autopilot = !!opts.autopilot;

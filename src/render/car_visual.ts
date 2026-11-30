@@ -2,16 +2,29 @@
 // and animates body pose, wheels, steering, suspension and lamps from the simulation state.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import aurionMeta from '../../public/assets/cars/aurion.json';
+import valkenMeta from '../../public/assets/cars/valken.json';
+import zephyrMeta from '../../public/assets/cars/zephyr.json';
 import type { Car } from '../sim/car';
 import type { CarModelMeta, CarSpec } from '../sim/car_specs';
 import { inject, patchMaterial, ShaderHook, U } from './shared';
+import { loadWxGlbSync } from './wx_glb';
 import { parseXhsGltf } from './xhs_model';
+
+const WX_CAR_META: Record<string, CarModelMeta> = {
+  aurion: aurionMeta as unknown as CarModelMeta,
+  valken: valkenMeta as unknown as CarModelMeta,
+  zephyr: zephyrMeta as unknown as CarModelMeta,
+};
 
 const loader = new GLTFLoader();
 const gltfCache = new Map<string, Promise<THREE.Group | null>>();
 const metaCache = new Map<string, Promise<CarModelMeta | null>>();
 
 export function loadCarMeta(id: string): Promise<CarModelMeta | null> {
+  if (import.meta.env.MODE === 'wechatgame') {
+    return Promise.resolve(WX_CAR_META[id] ?? null);
+  }
   let p = metaCache.get(id);
   if (!p) {
     p = fetch(`${import.meta.env.BASE_URL}assets/cars/${id}.json`)
@@ -23,6 +36,9 @@ export function loadCarMeta(id: string): Promise<CarModelMeta | null> {
 }
 
 function loadCarModel(id: string, lod: number): Promise<THREE.Group | null> {
+  if (import.meta.env.MODE === 'wechatgame') {
+    return Promise.resolve(loadWxGlbSync(`assets/cars/${id}_lod1.bin`));
+  }
   const miniTool = import.meta.env.MODE === 'xhs';
   const key = `${id}:${lod}`;
   let p = gltfCache.get(key);

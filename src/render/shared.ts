@@ -139,25 +139,55 @@ const texLoader = new THREE.TextureLoader();
 /** every texture loaded through the helpers below, so the engine can upload them ahead of first use */
 export const loadedTextures = new Set<THREE.Texture>();
 
-export function loadTexture(url: string, opts: { srgb?: boolean; repeat?: boolean; aniso?: number; flipY?: boolean } = {}): THREE.Texture {
-  const t = texLoader.load(url);
-  loadedTextures.add(t);
+function isWxEnv(): boolean {
+  return typeof (globalThis as any).wx !== 'undefined' && typeof (globalThis as any).wx.createImage === 'function';
+}
+
+function applyTexOpts(t: THREE.Texture, opts: { srgb?: boolean; repeat?: boolean; aniso?: number; flipY?: boolean }): THREE.Texture {
   t.colorSpace = opts.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   if (opts.repeat !== false) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = opts.aniso ?? 8;
+  t.anisotropy = opts.aniso ?? (isWxEnv() ? 2 : 8);
   if (opts.flipY !== undefined) t.flipY = opts.flipY;
   return t;
 }
 
+export function loadTexture(url: string, opts: { srgb?: boolean; repeat?: boolean; aniso?: number; flipY?: boolean } = {}): THREE.Texture {
+  if (isWxEnv()) {
+    const img = (globalThis as any).wx.createImage();
+    const t = new THREE.Texture(img);
+    applyTexOpts(t, opts);
+    loadedTextures.add(t);
+    img.onload = () => {
+      t.needsUpdate = true;
+    };
+    img.src = url.replace(/^\.\//, '');
+    return t;
+  }
+  const t = texLoader.load(url);
+  loadedTextures.add(t);
+  return applyTexOpts(t, opts);
+}
+
 export function loadTextureAsync(url: string, opts: { srgb?: boolean; repeat?: boolean; aniso?: number; flipY?: boolean } = {}): Promise<THREE.Texture> {
+  if (isWxEnv()) {
+    return new Promise((resolve, reject) => {
+      const img = (globalThis as any).wx.createImage();
+      const t = new THREE.Texture(img);
+      applyTexOpts(t, opts);
+      img.onload = () => {
+        t.needsUpdate = true;
+        loadedTextures.add(t);
+        resolve(t);
+      };
+      img.onerror = (e: unknown) => reject(e);
+      img.src = url.replace(/^\.\//, '');
+    });
+  }
   return new Promise((resolve, reject) => {
     texLoader.load(
       url,
       (t) => {
-        t.colorSpace = opts.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-        if (opts.repeat !== false) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-        t.anisotropy = opts.aniso ?? 8;
-        if (opts.flipY !== undefined) t.flipY = opts.flipY;
+        applyTexOpts(t, opts);
         t.needsUpdate = true;
         loadedTextures.add(t);
         resolve(t);

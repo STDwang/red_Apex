@@ -6,6 +6,33 @@ import { resolveQuality, saveSettings, settings } from '../core/settings';
 import type { QualityName } from '../render/engine';
 import { WEATHER, WEATHER_IDS, WeatherId } from '../render/sky';
 import { CAR_IDS, CAR_SPECS } from '../sim/car_specs';
+import {
+  applyFreeUpgrade,
+  buildUpgradedSpec,
+  buyCarWithCoins,
+  buyPaintWithCoins,
+  buyUpgradeWithCoins,
+  calcCarPower,
+  CAR_CATALOG,
+  getCarPaints,
+  getDailyFreeUpgradesLeft,
+  getPaintRule,
+  getRecommendedTrialCar,
+  getStage,
+  getUpgradeCost,
+  getUpgrades,
+  grantTripleRewardExtra,
+  isCarUnlocked,
+  isPaintUnlocked,
+  loadProgression,
+  MAX_UPGRADE_LEVEL,
+  type ProgressionState,
+  recordCarTrial,
+  settleRaceReward,
+  unlockPaintByReward,
+  UPGRADE_META,
+  type UpgradeKey,
+} from '../sim/progression';
 import type { RaceEvent } from '../sim/race';
 import { TRACKS } from '../sim/tracks';
 import { clamp, fmtTime, h, isTouchDevice, setText, toggle } from './dom';
@@ -112,6 +139,9 @@ export class UI {
   private pbBefore = 0;
   private qualityAtOpen: QualityName | 'auto' = settings.quality;
   private xhsRankEnabled = true;
+  private prog: ProgressionState = loadProgression();
+  private activeStageId: number | undefined = undefined;
+  private lastLostRace = false;
 
   // showroom camera
   private drag: { x: number; y: number; id: number } | null = null;
@@ -323,24 +353,113 @@ export class UI {
   }
 
   /** Start a race from the current settings (optionally overridden). */
-  async startRace(over: Partial<RaceOptions> = {}): Promise<void> {
+  async startRace(over: Partial<RaceOptions> = {}, allowTrialCar = false): Promise<void> {
+    // 校验车型与涂装是否已解锁（非试驾模式时回退到已解锁座驾/原厂漆）
+    let carId = over.car ?? settings.car;
+    if (!allowTrialCar && !isCarUnlocked(this.prog, carId)) {
+      carId = this.prog.unlockedCars[0] ?? 'aurion';
+      settings.car = carId;
+    }
+    let paint = over.paint ?? settings.paint;
+    if (!allowTrialCar && !isPaintUnlocked(this.prog, carId, paint)) {
+      paint = CAR_SPECS[carId]?.paints[0] ?? '#e62429';
+      settings.paint = paint;
+    }
+    const baseSpec = this.game.specFor(carId);
+    const upgrades = getUpgrades(this.prog, carId);
+    const playerSpec = buildUpgradedSpec(baseSpec, upgrades, paint);
+
     const opts: RaceOptions = {
       trackId: settings.track,
       weather: settings.weather,
-      car: settings.car,
-      paint: settings.paint,
+      car: carId,
+      paint,
       laps: settings.laps,
       aiCount: settings.aiCount,
       difficulty: settings.difficulty,
       mode: 'race',
       autopilot: this.opts.autopilot,
+      playerSpec,
       ...over,
     };
+    this.activeStageId = opts.stageId;
     saveSettings();
     this.closeAll();
     this.titleEl.classList.add('hidden');
     this.state = 'race';
     await this.game.startRace(opts);
+  }
+
+  /** 启动当前段位闯关（第 2 关起或上局落败时提供赛前助推入口） */
+  private launchCareer(skipBoost = false): void {
+    const stage = getStage(this.prog.currentStage);
+    const stageOver: Partial<RaceOptions> = {
+      weather: stage.weather,
+      laps: stage.laps,
+      aiCount: stage.aiCount,
+      difficulty: stage.difficulty,
+      stageId: stage.id,
+      aiSkillOffset: stage.aiSkillOffset,
+    };
+    if (!skipBoost && (stage.id >= 2 || this.lastLostRace)) {
+      this.push(this.preRaceBoostPage(stageOver), 'menu');
+      return;
+    }
+    void this.startRace(stageOver);
+  }
+
+  private preRaceBoostPage(stageOver: Partial<RaceOptions>): Page {
+    const stage = getStage(stageOver.stageId ?? this.prog.currentStage);
+    const curPower = calcCarPower(settings.car, getUpgrades(this.prog, settings.car), settings.paint);
+    const gapPower = stage.recommendedPower - curPower;
+    const p = new Page('page', `第 ${stage.id} 关 · ${stage.nameCn}`, `${stage.rankCn} · 赛前助推`);
+    const tip = h(
+      'div',
+      'prog-bar',
+      `<span class="prog-coins">💰 ${this.prog.coins} 金币</span>` +
+        `<span class="prog-power ${gapPower > 0 ? 'warn' : ''}">战力 ${curPower} / 建议 ${stage.recommendedPower}</span>`,
+    );
+    p.list.append(tip);
+
+    const trialRule = getRecommendedTrialCar(this.prog);
+    const actTag = this.opts.xhsMode ? '免费助力' : '看视频';
+    if (trialRule) {
+      const spec = CAR_SPECS[trialRule.id];
+      const curTrials = this.prog.carTrials[trialRule.id] ?? 0;
+      p.add(
+        ctaItem(
+          `${actTag}试驾 ${spec.name}（${curTrials}/${trialRule.trialsToUnlock} 次永久送）`,
+          `TRIAL ${trialRule.tier} TIER · 极速飙升`,
+          () => {
+            void this.requestReward(`试驾 ${spec.nameCn}`, `本局免费驾驶 ${trialRule.tierLabel}，累计 ${trialRule.trialsToUnlock} 次永久解锁`).then((ok) => {
+              if (!ok) return;
+              const res = recordCarTrial(this.prog, trialRule.id);
+              if (res.unlockedNow) this.showToast(`恭喜！${spec.nameCn} 已永久解锁`);
+              void this.startRace(
+                { ...stageOver, car: trialRule.id, paint: spec.paints[0], startFullNitro: true },
+                true,
+              );
+            });
+          },
+        ),
+      );
+    }
+
+    p.add(
+      bigItem(1, `${actTag} · 满氮气起步`, 'START WITH 2x NITRO', () => {
+        void this.requestReward('满氮气起步', '开局直接获得 2 瓶满格氮气，起跑即领先').then((ok) => {
+          if (!ok) return;
+          void this.startRace({ ...stageOver, startFullNitro: true });
+        });
+      }),
+    );
+    p.add(bigItem(2, '直接开赛', 'START NOW', () => void this.startRace(stageOver)));
+    p.add(ghostItem('去车库升级战力', () => {
+      this.pop();
+      this.push(this.garagePage(), 'menu');
+    }));
+    p.onBack = () => this.pop();
+    return p;
   }
 
   private onRaceEvent(e: RaceEvent): void {
@@ -354,8 +473,8 @@ export class UI {
   private get mainPage(): Page {
     if (this._main) return this._main;
     const p = new Page('page');
-    p.add(bigItem(1, '开始比赛', 'START RACE', () => void this.startRace()));
-    p.add(bigItem(2, '车库', 'GARAGE', () => this.push(this.garagePage(), 'menu')));
+    p.add(bigItem(1, '段位闯关', 'CAREER STAGE', () => this.launchCareer(false)));
+    p.add(bigItem(2, '车库与升级', 'GARAGE & UPGRADE', () => this.push(this.garagePage(), 'menu')));
     p.add(bigItem(3, '赛事设置', 'EVENT SETUP', () => this.push(this.eventPage(), 'menu')));
     p.add(bigItem(4, '设置', 'SETTINGS', () => this.push(this.settingsPage('menu'), 'menu')));
     p.add(bigItem(5, '操作说明', 'CONTROLS', () => this.push(this.controlsPage(), 'menu')));
@@ -383,40 +502,145 @@ export class UI {
   }
 
   private refreshCard(): void {
-    const spec = CAR_SPECS[settings.car] ?? CAR_SPECS.aurion;
-    const tr = TRACKS[settings.track];
+    const baseSpec = CAR_SPECS[settings.car] ?? CAR_SPECS.aurion;
+    const upg = getUpgrades(this.prog, settings.car);
+    const spec = buildUpgradedSpec(baseSpec, upg, settings.paint);
+    const stage = getStage(this.prog.currentStage);
+    const power = calcCarPower(settings.car, upg, settings.paint);
     const best = settings.bestLaps[`${settings.track}|${settings.car}`];
+    const powerWarn = power < stage.recommendedPower ? ' style="color:#ff7a59"' : '';
     this.cardEl.innerHTML =
-      `<span class="micro">CURRENT SETUP 当前配置</span>` +
-      `<div class="name">${spec.name}</div><div class="cn">${spec.nameCn} · ${spec.tagline}</div>` +
+      `<span class="micro">CAREER & GARAGE · 金币 ${this.prog.coins}</span>` +
+      `<div class="name">${spec.name}</div><div class="cn">${spec.nameCn} · 战力 <b${powerWarn}>${power}</b>（本关建议 ${stage.recommendedPower}）</div>` +
       `<div class="grid">` +
-      `<div><span class="micro">TRACK 赛道</span><b>${tr.nameCn.replace('国际赛道', '')}</b></div>` +
-      `<div><span class="micro">WEATHER 天气</span><b>${WEATHER[settings.weather].nameCn}</b></div>` +
-      `<div><span class="micro">RIVALS 对手</span><b>${settings.aiCount} · ${DIFF_LABEL[settings.difficulty]?.[0] ?? ''}</b></div>` +
-      `<div><span class="micro">LAPS 圈数</span><b class="num">${settings.laps}</b></div>` +
+      `<div><span class="micro">STAGE 段位关</span><b>第${stage.id}关 · ${stage.rankCn}</b></div>` +
+      `<div><span class="micro">COINS 金币</span><b class="num" style="color:#ffd166">${this.prog.coins}</b></div>` +
+      `<div><span class="micro">WEATHER 天气</span><b>${WEATHER[stage.weather].nameCn}</b></div>` +
+      `<div><span class="micro">LAPS 圈数</span><b class="num">${stage.laps}</b></div>` +
       `<div><span class="micro">BEST LAP 最快圈</span><b class="num">${best ? fmtTime(best) : '-:--.---'}</b></div>` +
       `<div><span class="micro">WINS 胜场</span><b class="num">${settings.wins}/${settings.races}</b></div>` +
       `</div>`;
   }
 
   private garagePage(): Page {
-    const p = new Page('page', '车库', 'GARAGE · 选择座驾与涂装');
+    const p = new Page('page', '车库与升级', 'GARAGE · 车型、涂装皮肤与部件强化');
+    p.list.classList.add('scroll');
     p.hints = [
       [['←', '→'], '切换'],
       [['↑', '↓'], '选择'],
       [['Esc'], '返回'],
     ];
-    // car tabs
+    let previewCar = settings.car;
+    let previewPaint = settings.paint;
+    const actTag = this.opts.xhsMode ? '免费助力' : '看视频';
+
+    const progBar = h('div', 'prog-bar');
     const carsEl = h('div', 'cars');
     const tabs: HTMLElement[] = [];
+    const unlockBar = h('div', 'car-unlock-bar hidden');
     const spec = h('div', 'spec');
+    const upgWrap = h('div', 'upg-list');
     const paintItemEl = h('div', 'item paintRow');
     const swWrap = h('div', 'paints');
-    paintItemEl.append(h('div', 'lab', '<span class="c">涂装</span><span class="micro">PAINT</span>'), swWrap);
+    const skinMeta = h('div', 'skin-meta');
+    const paintCol = h('div', '');
+    paintCol.style.flex = '1';
+    paintCol.append(swWrap, skinMeta);
+    paintItemEl.append(h('div', 'lab', '<span class="c">皮肤</span><span class="micro">SKIN</span>'), paintCol);
     let paints: string[] = [];
 
+    const renderHeader = () => {
+      const stage = getStage(this.prog.currentStage);
+      const power = calcCarPower(previewCar, getUpgrades(this.prog, previewCar), previewPaint);
+      const warn = power < stage.recommendedPower ? ' warn' : '';
+      progBar.innerHTML =
+        `<span class="prog-coins">💰 ${this.prog.coins} 金币</span>` +
+        `<span class="prog-power${warn}">战力 ${power} / 第${stage.id}关建议 ${stage.recommendedPower}</span>`;
+    };
+
+    const renderTabs = () => {
+      CAR_IDS.forEach((id, i) => {
+        const t = tabs[i];
+        const unlocked = isCarUnlocked(this.prog, id);
+        const rule = CAR_CATALOG[id];
+        const trials = this.prog.carTrials[id] ?? 0;
+        const s = CAR_SPECS[id];
+        toggle(t, 'sel', id === previewCar);
+        toggle(t, 'locked', !unlocked);
+        t.innerHTML =
+          `<div class="n">${s.name}</div>` +
+          `<div class="c">${s.nameCn}</div>` +
+          (unlocked ? '' : `<div class="lockTag">🔒 ${rule.price}币 · 试驾${trials}/${rule.trialsToUnlock}</div>`);
+      });
+    };
+
+    const renderUnlockBar = () => {
+      const unlocked = isCarUnlocked(this.prog, previewCar);
+      toggle(unlockBar, 'hidden', unlocked);
+      if (unlocked) return;
+      const rule = CAR_CATALOG[previewCar];
+      const s = CAR_SPECS[previewCar];
+      const trials = this.prog.carTrials[previewCar] ?? 0;
+      unlockBar.replaceChildren();
+      const txt = h('div', '', `<b>${rule.tierLabel}</b><div class="prog-sub">金币解锁 ${rule.price} · 或试驾 ${trials}/${rule.trialsToUnlock} 次永久送</div>`);
+      const btns = h('div', '');
+      btns.style.display = 'flex';
+      btns.style.gap = '0.45em';
+
+      const buyBtn = h('button', 'mini-btn', `💰 ${rule.price} 解锁`);
+      buyBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const res = buyCarWithCoins(this.prog, previewCar);
+        if (!res.ok) {
+          this.showToast(res.reason || '金币不足');
+          return;
+        }
+        settings.car = previewCar;
+        settings.paint = s.paints[0];
+        previewPaint = settings.paint;
+        saveSettings();
+        audio.play('ui_select');
+        this.showToast(`已解锁 ${s.nameCn}！`);
+        renderAll();
+      });
+
+      const trialBtn = h('button', 'mini-btn ad', `${actTag}试驾 1 局`);
+      trialBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        void this.requestReward(`试驾 ${s.nameCn}`, `本局免费驾驶，累计 ${rule.trialsToUnlock} 次永久解锁`).then((ok) => {
+          if (!ok) return;
+          const tr = recordCarTrial(this.prog, previewCar);
+          if (tr.unlockedNow) {
+            settings.car = previewCar;
+            settings.paint = s.paints[0];
+            saveSettings();
+            this.showToast(`试驾满 ${tr.target} 次，${s.nameCn} 已永久解锁！`);
+          }
+          const stage = getStage(this.prog.currentStage);
+          void this.startRace(
+            {
+              weather: stage.weather,
+              laps: stage.laps,
+              aiCount: stage.aiCount,
+              difficulty: stage.difficulty,
+              stageId: stage.id,
+              aiSkillOffset: stage.aiSkillOffset,
+              car: previewCar,
+              paint: s.paints[0],
+              startFullNitro: true,
+            },
+            true,
+          );
+        });
+      });
+
+      btns.append(buyBtn, trialBtn);
+      unlockBar.append(txt, btns);
+    };
+
     const renderSpec = () => {
-      const s = CAR_SPECS[settings.car];
+      const base = CAR_SPECS[previewCar];
+      const s = buildUpgradedSpec(base, getUpgrades(this.prog, previewCar), previewPaint);
       const st = s.stats;
       const row = (k: string, v: number) => `<div class="stat"><span class="k">${k}</span><span class="track"><i style="transform:scaleX(${(v / 10).toFixed(3)})"></i></span><span class="v">${v.toFixed(1)}</span></div>`;
       spec.innerHTML =
@@ -424,44 +648,176 @@ export class UI {
         `<div class="eng"><span>${s.engineLabel}</span><span><span class="num">${s.powerHp}</span> HP</span><span>${s.drive}</span><span><span class="num">${s.mass}</span> KG</span></div>` +
         `<div class="stats">${row('极速', st.speed)}${row('加速', st.accel)}${row('操控', st.handling)}${row('制动', st.braking)}</div>`;
     };
+
+    const renderUpgrades = () => {
+      upgWrap.replaceChildren();
+      const unlocked = isCarUnlocked(this.prog, previewCar);
+      const upg = getUpgrades(this.prog, previewCar);
+      const freeLeft = getDailyFreeUpgradesLeft(this.prog);
+      (Object.keys(UPGRADE_META) as UpgradeKey[]).forEach((key) => {
+        const meta = UPGRADE_META[key];
+        const lv = upg[key];
+        const cost = getUpgradeCost(lv);
+        const pips = Array.from({ length: MAX_UPGRADE_LEVEL }, (_, idx) => `<i class="${idx < lv ? 'on' : ''}"></i>`).join('');
+        const row = h('div', 'upg-row');
+        const info = h('div', 'upg-info', `<b>${meta.nameCn} Lv.${lv}/${MAX_UPGRADE_LEVEL}<span class="upg-pips">${pips}</span></b><small>${meta.desc}</small>`);
+        const right = h('div', '');
+        right.style.display = 'flex';
+        right.style.gap = '0.35em';
+
+        if (!unlocked) {
+          const lockBtn = h('button', 'mini-btn', '需先解锁车辆');
+          lockBtn.disabled = true;
+          right.append(lockBtn);
+        } else if (cost === null) {
+          const maxBtn = h('button', 'mini-btn', '已满级');
+          maxBtn.disabled = true;
+          right.append(maxBtn);
+        } else {
+          const canBuy = this.prog.coins >= cost;
+          const btn = h('button', 'mini-btn', `💰 ${cost}`);
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const res = buyUpgradeWithCoins(this.prog, previewCar, key);
+            if (!res.ok) {
+              this.showToast(res.reason || '金币不足');
+              return;
+            }
+            audio.play('ui_select');
+            this.showToast(`${meta.nameCn} 升至 Lv.${lv + 1}！`);
+            renderAll();
+          });
+          right.append(btn);
+          if (!canBuy && freeLeft > 0) {
+            const adBtn = h('button', 'mini-btn ad', `${actTag}直升(${freeLeft})`);
+            adBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              void this.requestReward(`免费升级 ${meta.nameCn}`, `立省 ${cost} 金币，直接升至 Lv.${lv + 1}`).then((ok) => {
+                if (!ok) return;
+                const res = applyFreeUpgrade(this.prog, previewCar, key);
+                if (res.ok) {
+                  audio.play('ui_select');
+                  this.showToast(`${meta.nameCn} 免费升至 Lv.${lv + 1}！`);
+                  renderAll();
+                } else {
+                  this.showToast(res.reason || '升级失败');
+                }
+              });
+            });
+            right.append(adBtn);
+          }
+        }
+        row.append(info, right);
+        upgWrap.append(row);
+      });
+    };
+
+    const renderSkinMeta = () => {
+      const rule = getPaintRule(previewCar, previewPaint);
+      const unlocked = isPaintUnlocked(this.prog, previewCar, previewPaint);
+      skinMeta.replaceChildren();
+      const desc = h('span', '', `${rule.nameCn} · ${rule.bonusLabel}`);
+      skinMeta.append(desc);
+      if (!unlocked) {
+        const btns = h('div', '');
+        btns.style.display = 'flex';
+        btns.style.gap = '0.35em';
+        const buyBtn = h('button', 'mini-btn', `💰 ${rule.price} 购买`);
+        buyBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const res = buyPaintWithCoins(this.prog, previewCar, previewPaint);
+          if (!res.ok) {
+            this.showToast(res.reason || '金币不足');
+            return;
+          }
+          if (isCarUnlocked(this.prog, previewCar)) {
+            settings.car = previewCar;
+            settings.paint = previewPaint;
+            saveSettings();
+          }
+          audio.play('ui_select');
+          this.showToast(`已解锁涂装「${rule.nameCn}」`);
+          renderAll();
+        });
+        const adBtn = h('button', 'mini-btn ad', `${actTag}解锁`);
+        adBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          void this.requestReward(`解锁涂装 · ${rule.nameCn}`, `获得永久加成：${rule.bonusLabel}`).then((ok) => {
+            if (!ok) return;
+            unlockPaintByReward(this.prog, previewCar, previewPaint);
+            if (isCarUnlocked(this.prog, previewCar)) {
+              settings.car = previewCar;
+              settings.paint = previewPaint;
+              saveSettings();
+            }
+            audio.play('ui_select');
+            this.showToast(`已免费解锁「${rule.nameCn}」`);
+            renderAll();
+          });
+        });
+        btns.append(buyBtn, adBtn);
+        skinMeta.append(btns);
+      }
+    };
+
     const renderPaints = () => {
-      const s = CAR_SPECS[settings.car];
-      paints = [...s.paints];
-      const rgb = (c: string) => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
-      const far = (c: string) => paints.every((q) => Math.hypot(...rgb(c).map((v, i) => v - rgb(q)[i])) > 70);
-      for (const c of EXTRA_PAINTS) if (far(c)) paints.push(c);
-      if (!paints.includes(settings.paint)) paints.unshift(settings.paint);
+      const skinList = getCarPaints(previewCar);
+      paints = skinList.map((x) => x.color);
+      if (!paints.includes(previewPaint)) previewPaint = paints[0];
       swWrap.replaceChildren();
-      paints.forEach((c) => {
+      skinList.forEach((skin) => {
+        const unlocked = isPaintUnlocked(this.prog, previewCar, skin.color);
         const sw = h('div', 'sw');
-        sw.style.background = c;
-        toggle(sw, 'sel', c === settings.paint);
+        sw.style.background = skin.color;
+        toggle(sw, 'sel', skin.color === previewPaint);
+        toggle(sw, 'locked', !unlocked);
+        sw.title = `${skin.nameCn} (${skin.bonusLabel})`;
         sw.addEventListener('click', (e) => {
           e.stopPropagation();
           audio.play('ui_move');
-          setPaint(c);
+          setPaint(skin.color);
         });
         swWrap.append(sw);
       });
+      renderSkinMeta();
     };
+
     const setPaint = (c: string) => {
-      settings.paint = c;
+      previewPaint = c;
       this.game.setShowroomPaint(c);
-      Array.from(swWrap.children).forEach((el, i) => toggle(el as HTMLElement, 'sel', paints[i] === c));
-    };
-    const setCar = (id: string) => {
-      if (id === settings.car) return;
-      settings.car = id;
-      settings.paint = CAR_SPECS[id].paints[0];
-      tabs.forEach((t, i) => toggle(t, 'sel', CAR_IDS[i] === id));
-      renderSpec();
+      if (isCarUnlocked(this.prog, previewCar) && isPaintUnlocked(this.prog, previewCar, c)) {
+        settings.paint = c;
+      }
       renderPaints();
-      void this.game.setShowroomCar(id, settings.paint);
+      renderHeader();
+      renderSpec();
     };
+
+    const setCar = (id: string) => {
+      if (id === previewCar) return;
+      previewCar = id;
+      const defaultPaint = CAR_SPECS[id].paints[0];
+      previewPaint = isCarUnlocked(this.prog, id) && settings.car === id ? settings.paint : defaultPaint;
+      if (isCarUnlocked(this.prog, id)) {
+        settings.car = id;
+        if (!isPaintUnlocked(this.prog, id, settings.paint)) settings.paint = defaultPaint;
+        previewPaint = settings.paint;
+      }
+      renderAll();
+      void this.game.setShowroomCar(previewCar, previewPaint);
+    };
+
+    const renderAll = () => {
+      renderHeader();
+      renderTabs();
+      renderUnlockBar();
+      renderSpec();
+      renderUpgrades();
+      renderPaints();
+    };
+
     CAR_IDS.forEach((id) => {
-      const s = CAR_SPECS[id];
-      const t = h('div', 'item carTab', `<div class="n">${s.name}</div><div class="c">${s.nameCn}</div>`);
-      toggle(t, 'sel', id === settings.car);
+      const t = h('div', 'item carTab');
       t.addEventListener('click', (e) => {
         e.stopPropagation();
         audio.play('ui_select');
@@ -470,24 +826,32 @@ export class UI {
       tabs.push(t);
       carsEl.append(t);
     });
+
+    p.list.append(progBar);
     const carsItem: Item = {
       el: carsEl,
       adjust: (d) => {
-        const i = CAR_IDS.indexOf(settings.car);
+        const i = CAR_IDS.indexOf(previewCar);
         setCar(CAR_IDS[(i + d + CAR_IDS.length) % CAR_IDS.length]);
       },
     };
     p.add(carsItem);
-    p.list.append(spec);
+    p.list.append(unlockBar, spec, upgWrap);
     p.add({
       el: paintItemEl,
       adjust: (d) => {
-        const i = Math.max(0, paints.indexOf(settings.paint));
+        const i = Math.max(0, paints.indexOf(previewPaint));
         setPaint(paints[(i + d + paints.length) % paints.length]);
       },
     });
     p.add(ghostItem('确认并返回', () => p.onBack?.()));
     p.onBack = () => {
+      // 若停留在了未解锁车辆或皮肤上，返回时恢复已解锁的装备并刷新展厅
+      if (!isCarUnlocked(this.prog, previewCar)) {
+        void this.game.setShowroomCar(settings.car, settings.paint);
+      } else if (!isPaintUnlocked(this.prog, previewCar, previewPaint)) {
+        this.game.setShowroomPaint(settings.paint);
+      }
       saveSettings();
       this.pop();
     };
@@ -495,9 +859,9 @@ export class UI {
       this.viewTarget = 0.16;
       this.distTarget = 6.5;
       this.userZoom = false;
+      renderAll();
     };
-    renderSpec();
-    renderPaints();
+    renderAll();
     return p;
   }
 
@@ -719,16 +1083,66 @@ export class UI {
     const solo = race.cars.length < 2;
     const title = solo ? '练习结束' : pos === 1 ? '冠军' : pos === 2 ? '亚军' : pos === 3 ? '季军' : '比赛结束';
     const newPb = inf.bestLap > 0 && (this.pbBefore === 0 || inf.bestLap < this.pbBefore - 1e-4);
+    this.lastLostRace = !solo && pos > 1;
+    const reward = settleRaceReward(this.prog, {
+      position: pos,
+      solo,
+      stageId: this.activeStageId,
+      isNewPb: newPb,
+      carId: race.player.spec.id,
+      paintColor: this.game.options?.paint ?? settings.paint,
+    });
+    const leaderInfo = race.info[race.order[0]];
+    const gapBehindSec = !solo && pos > 1 && leaderInfo?.finished && inf.finished ? Math.max(0, inf.finishTime - leaderInfo.finishTime) : 0;
+
     if (this.opts.xhsMode && inf.bestLap > 0) {
       void submitLapScore(inf.bestLap);
     }
     const top = h('div', 'top');
     top.innerHTML =
       (solo ? '' : `<div class="place"><span class="${pos <= 3 ? 'accent-text' : ''}">${pos}</span><sup>${ordinal(pos)}</sup></div>`) +
-      `<div class="hd"><div class="t">${title}</div><div class="micro">RACE COMPLETE · ${TRACKS[settings.track].name}</div></div>` +
+      `<div class="hd"><div class="t">${title}${reward.stageClearedNow ? ' · 段位晋级！' : ''}</div><div class="micro">RACE COMPLETE · ${TRACKS[settings.track].name}</div></div>` +
       `<div class="pb ${newPb ? 'new' : ''}"><span class="micro">BEST LAP 最快圈</span><span class="num">${fmtTime(inf.bestLap)}</span>` +
       (newPb ? `<span class="badge">个人最佳 NEW PB</span>` : this.pbBefore ? `<span class="micro">PB ${fmtTime(this.pbBefore)}</span>` : '') +
       `</div>`;
+
+    const parts: string[] = [`排名 +${reward.rankCoins}`];
+    if (reward.firstClearBonus > 0) parts.push(`首通 +${reward.firstClearBonus}`);
+    if (reward.pbBonus > 0) parts.push(`新纪录 +${reward.pbBonus}`);
+    if (reward.skinBonusCoins > 0) parts.push(`皮肤+${reward.skinBonusPct}% (+${reward.skinBonusCoins})`);
+    const rewardBanner = h('div', 'reward-banner');
+    const rewardText = h(
+      'div',
+      '',
+      `<b class="prog-coins">💰 本局获得 +${reward.total} 金币</b>（当前余额：${this.prog.coins}）` +
+        `<div class="prog-sub">${parts.join(' · ')}</div>`,
+    );
+    const actTag = this.opts.xhsMode ? '免费助力' : '看广告';
+    let tripled = false;
+    const tripleBtn = h('button', 'triple-cta', `🎬 ${actTag} 3倍领取 (+${reward.total * 2} 金币)`);
+    tripleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (tripled) return;
+      void this.requestReward('3 倍金币奖励', `额外再领 +${reward.total * 2} 金币，加速解锁新车与升级`).then((ok) => {
+        if (!ok) return;
+        tripled = true;
+        const extra = grantTripleRewardExtra(this.prog, reward.total);
+        tripleBtn.disabled = true;
+        tripleBtn.textContent = `已 3 倍领取 (+${extra})`;
+        rewardText.innerHTML =
+          `<b class="prog-coins">💰 本局共获 +${reward.total + extra} 金币</b>（当前余额：${this.prog.coins}）` +
+          `<div class="prog-sub">${parts.join(' · ')} · 已翻倍</div>`;
+        audio.play('ui_select');
+      });
+    });
+    rewardBanner.append(rewardText, tripleBtn);
+    if (!solo && pos > 1) {
+      const gapText =
+        gapBehindSec > 0 && gapBehindSec < 10
+          ? `仅落后冠军 ${gapBehindSec.toFixed(2)} 秒！升级引擎或带「满氮气起步」下把直接反超`
+          : `战力不足时，去车库升级部件或试驾高阶超跑可轻松夺冠`;
+      rewardBanner.append(h('div', 'gap-tip', `⚡ ${gapText}`));
+    }
     const table = h('div', 'rtable');
     const render = () => {
       let html = `<div class="rrow head"><span>名次</span><span>车手</span><span>车型</span><span style="text-align:right">用时</span><span style="text-align:right">最快圈</span></div>`;
@@ -753,13 +1167,24 @@ export class UI {
       table.querySelectorAll<HTMLElement>('.rrow').forEach((r) => (r.style.animation = 'none'));
     };
     p.el.insertBefore(top, p.list);
+    p.el.insertBefore(rewardBanner, p.list);
     p.el.insertBefore(table, p.list);
     p.add(
-      ctaItem('再来一局', 'RACE AGAIN', () => {
+      ctaItem(reward.stageClearedNow ? '挑战下一关' : '再来一局', reward.stageClearedNow ? 'NEXT STAGE' : 'RACE AGAIN', () => {
         this.closeAll();
-        void this.game.restartRace();
+        if (this.activeStageId) {
+          void this.game.quitToMenu().then(() => this.launchCareer(false));
+        } else {
+          void this.game.restartRace();
+        }
       }),
     );
+    const upgradeBtn = ghostItem('车库升级', () => {
+      this.closeAll();
+      void this.game.quitToMenu().then(() => this.push(this.garagePage(), 'menu'));
+    });
+    upgradeBtn.el.classList.replace('ghost', 'ghostBtn');
+    p.add(upgradeBtn);
     if (this.opts.xhsMode) {
       p.add(
         ctaItem('分享战绩', 'POST NOTE', () => {
@@ -1088,5 +1513,54 @@ export class UI {
     p.add(backBtn);
     p.onBack = () => this.pop();
     this.push(p, ctx);
+  }
+
+  /** 轻量悬浮提示条 */
+  private showToast(msg: string): void {
+    const el = h('div', 'reward-toast', msg);
+    this.root.append(el);
+    setTimeout(() => el.remove(), 2200);
+  }
+
+  /**
+   * 统一奖励请求弹窗（Phase 1）：
+   * - 普通 Web 模式：模拟 2 秒激励视频倒计时，支持中途取消（取消不发奖），方便验证 IAA 节奏；
+   * - 小红书模式：显示「免费助力」倒计时，严禁出现任何广告/视频诱导话术；
+   * - 后续微信版直接替换为 weGame/src/rewardedAd.ts 的 requestRewardedVideo()。
+   */
+  private requestReward(title: string, desc: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const isXhs = this.opts.xhsMode === true;
+      const modal = h('div', 'reward-modal');
+      const box = h('div', 'reward-modal-box');
+      const h3 = h('h3', '', `${isXhs ? '✨ 免费助力' : '🎬 激励视频预览'} · ${title}`);
+      const pEl = h('p', '', desc);
+      const cnt = h('div', 'cnt', '2s');
+      const cancelBtn = h('button', 'mini-btn', isXhs ? '取消' : '中途关闭（不发奖）');
+      box.append(h3, pEl, cnt, cancelBtn);
+      modal.append(box);
+      this.root.append(modal);
+
+      let left = isXhs ? 1 : 2;
+      let done = false;
+      cnt.textContent = `${left}s`;
+      const finish = (granted: boolean) => {
+        if (done) return;
+        done = true;
+        clearInterval(timer);
+        modal.remove();
+        resolve(granted);
+      };
+      cancelBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.showToast('未完成，未发放奖励');
+        finish(false);
+      });
+      const timer = setInterval(() => {
+        left -= 1;
+        if (left <= 0) finish(true);
+        else cnt.textContent = `${left}s`;
+      }, 1000);
+    });
   }
 }

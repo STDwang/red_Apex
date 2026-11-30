@@ -27,6 +27,12 @@ export interface RaceConfig {
   autoGear: boolean;
   /** overrides for car specs (geometry from model metadata) */
   specs?: Record<string, CarSpec>;
+  /** 玩家专属升级后车辆参数（不影响开同款车的 AI） */
+  playerSpec?: CarSpec;
+  /** 开局满氮气加持（2 瓶氮气 + 满槽） */
+  startFullNitro?: boolean;
+  /** 段位关卡 AI 速度微调偏移 */
+  aiSkillOffset?: number;
   /** explicit AI car ids (otherwise chosen from the seed) */
   aiCars?: string[];
 }
@@ -143,7 +149,7 @@ export class RaceSim {
       const isPlayer = i === n - 1; // player starts at the back of the grid
       let carId = cfg.playerCar;
       if (!isPlayer) carId = cfg.aiCars?.[i] ?? CAR_IDS[(i + (cfg.seed % 3)) % CAR_IDS.length];
-      const spec = specs[carId] ?? CAR_SPECS[carId];
+      const spec = isPlayer && cfg.playerSpec ? cfg.playerSpec : (specs[carId] ?? CAR_SPECS[carId]);
       const car = new Car(spec);
       car.index = i;
       car.wet = cfg.wet;
@@ -159,9 +165,13 @@ export class RaceSim {
         car.tcs = cfg.tcs;
         car.steerAssist = cfg.steerAssist;
         car.autoGear = cfg.autoGear;
+        if (cfg.startFullNitro) {
+          car.nitroBottles = 2;
+          car.nitro = 1;
+        }
         this.ai.push(null);
       } else {
-        const skill = base + spread * (1 - i / Math.max(1, n - 2)) + this.rng.range(-0.008, 0.008);
+        const skill = clamp(base + (cfg.aiSkillOffset ?? 0) + spread * (1 - i / Math.max(1, n - 2)) + this.rng.range(-0.008, 0.008), 0.72, 1.05);
         car.tcs = car.arcade ? 1 : 2;
         // AI drivers do not drift: their gauge fills slowly on its own instead
         car.passiveNitro = 0.045 + cfg.difficulty * 0.015;

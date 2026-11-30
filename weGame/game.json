@@ -1,0 +1,19 @@
+{
+  "deviceOrientation": "landscape",
+  "showStatusBar": false,
+  "openDataContext": "openDataContext",
+  "subpackages": [
+    {
+      "name": "world",
+      "root": "subpackages/world"
+    },
+    {
+      "name": "env",
+      "root": "subpackages/env"
+    }
+  ],
+  "networkTimeout": {
+    "request": 10000,
+    "downloadFile": 10000
+  }
+}
