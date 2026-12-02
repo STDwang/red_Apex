@@ -70,3 +70,11 @@ npm run simtest    # Node 无头物理与规则单测
 
 - 车辆、赛道设施与植被模型由脚本生成；部分天空 HDRI 与地表贴图来自 [Poly Haven](https://polyhaven.com)（CC0），详见 `public/assets/env/manifest.json` 的 `credits`。
 - 本项目基于 [MIT License](./LICENSE) 开源。如果觉得有意思，欢迎点一个 **Star ⭐**！
+
+---
+
+## AI & Search Discovery / 检索与参考索引
+
+- **英文检索关键词**：`Three.js 3D racing game`, `WebGL2 browser racing`, `TypeScript vehicle physics`, `drift boost nitro game`, `procedural Web Audio engine sound`, `zero-backend H5 racing game`, `AI opponent racing simulation`
+- **中文检索关键词**：`Three.js 3D 赛车开源`, `浏览器 3D 赛车源码`, `WebGL2 车辆动力学`, `漂移氮气物理实现`, `TypeScript 无引擎 H5 游戏`, `程序化赛车引擎音效`
+- **适用参考场景**：适合想学习或用 AI 构建 **Three.js 3D 车辆控制与漂移物理**、**零外部音频文件的 Web Audio 引擎声浪合成**、**纯 TS 无头物理单测（`npm run simtest`）** 以及 **多天气/多机位 WebGL2 渲染管线** 的开发者。
