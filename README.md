@@ -6,6 +6,10 @@
 
 > 如果这个项目对你有帮助或觉得有趣，欢迎点个 **Star ⭐** 支持一下！
 
+<p align="center">
+  <img src="./docs/screenshots/gameplay-sunset.jpg" alt="极速之巅 APEX VELOCITY 实机渲染截图" width="520" />
+</p>
+
 ---
 
 ## 本地运行
