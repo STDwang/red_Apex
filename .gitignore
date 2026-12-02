@@ -9,3 +9,8 @@ tools/**/__pycache__
 *.zip
 .workbuddy
 minitool/materials/
+# TapTap Maker 独立工程（自带 .git 与 Maker 远端），不进 H5/小红书/微信任何发布构建
+taptap/
+# 多平台衍生目录（仅保留本地开发，不进公开仓库）
+minitool/
+weGame/
